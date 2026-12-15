@@ -46,6 +46,131 @@ def draw_card(surf, rect, fill, border, shadow, radius=18):
 def center_of(pos):
     return (pos[0] * CELL + CELL // 2, TOP + pos[1] * CELL + CELL // 2)
 
+# ===== 3. ULAR (ENCAPSULATION) =====
+class Snake:
+    def __init__(self, speed=8.0):
+        self.__body = deque((COLS // 2 - i, ROWS // 2) for i in range(3))
+        self.__dir, self.__queue = RIGHT, deque()
+        self.__grow, self.__base, self.__boost = 0, speed, 0.0
+
+    def get_body(self): return list(self.__body)
+    def get_head(self): return self.__body[0]
+    def get_length(self): return len(self.__body)
+    def get_speed(self): return min(20, self.__base * (1.6 if self.__boost > 0 else 1))
+    def set_base_speed(self, value): self.__base = max(3, min(16, value))
+    def grow(self, n=1): self.__grow += n
+    def speed_up(self, seconds=5.0): self.__boost = seconds
+    def tick(self, dt): self.__boost = max(0, self.__boost - dt)
+
+    def shrink(self, n=1):
+        for _ in range(min(n, len(self.__body) - 2)):
+            self.__body.pop()
+
+    def turn(self, new):
+        last = self.__queue[-1] if self.__queue else self.__dir
+        if new != last and new != (-last[0], -last[1]) and len(self.__queue) < 2:
+            self.__queue.append(new)
+
+    def move(self, wrap):                               # False = mati
+        if self.__queue:
+            self.__dir = self.__queue.popleft()
+        x, y = self.__body[0][0] + self.__dir[0], self.__body[0][1] + self.__dir[1]
+        if wrap:
+            x, y = x % COLS, y % ROWS
+        body = list(self.__body) if self.__grow else list(self.__body)[:-1]
+        if not (0 <= x < COLS and 0 <= y < ROWS) or (x, y) in body:
+            return False
+        self.__body.appendleft((x, y))
+        if self.__grow:
+            self.__grow -= 1
+        else:
+            self.__body.pop()
+        return True
+
+    def draw(self, surf):
+        for i, pos in reversed(list(enumerate(self.__body))):
+            rect = pygame.Rect(0, 0, CELL - 2, CELL - 2)
+            rect.center = center_of(pos)
+            color = SAGE_DARK if i == 0 else SAGE if i % 2 == 0 else (144, 186, 154)
+            pygame.draw.rect(surf, color, rect, border_radius=9)
+            if self.__boost > 0:
+                pygame.draw.rect(surf, HONEY, rect, 2, border_radius=9)
+        hx, hy = center_of(self.__body[0])
+        dx, dy = self.__dir
+        for s in (-1, 1):                               # pipi & mata
+            pygame.draw.circle(surf, BLUSH, (hx + dx, hy + s * 7) if dx else (hx + s * 7, hy + dy), 2)
+            eye = (hx + dx * 4, hy + s * 4) if dx else (hx + s * 4, hy + dy * 4)
+            pygame.draw.circle(surf, WHITE, eye, 4)
+            pygame.draw.circle(surf, (64, 58, 56), eye, 2)
+
+
+# ===== 4. MAKANAN (INHERITANCE + POLYMORPHISM) =====
+class Food(ABC):
+    NAME, DESC, COLOR, OUTLINE, TTL, SOUND = "", "", WHITE, WHITE, None, "eat"
+
+    def __init__(self, pos):
+        self.__pos, self.__ttl = pos, self.TTL
+
+    def get_pos(self): return self.__pos
+
+    def update(self, dt):
+        if self.__ttl is None:
+            return True
+        self.__ttl -= dt
+        return self.__ttl > 0
+
+    @abstractmethod
+    def apply_effect(self, snake): """Mengembalikan perubahan skor."""
+
+    def draw_at(self, surf, center):
+        r = 9 + round(math.sin(pygame.time.get_ticks() * 0.006))
+        pygame.draw.circle(surf, self.OUTLINE, center, r + 2)
+        pygame.draw.circle(surf, self.COLOR, center, r)
+        pygame.draw.circle(surf, WHITE, (center[0] - 3, center[1] - 3), 2)
+
+
+class NormalFood(Food):
+    NAME, DESC, COLOR, OUTLINE = "Apel", "Apel: panjang +1, skor +10", CORAL, (176, 86, 80)
+
+    def apply_effect(self, snake):
+        snake.grow()
+        return 10
+
+    def draw_at(self, surf, center):
+        super().draw_at(surf, center)
+        pygame.draw.ellipse(surf, SAGE, (center[0], center[1] - 13, 6, 4))
+
+
+class SpeedFood(Food):
+    NAME, DESC, COLOR, OUTLINE = "Petir", "Petir: ngebut 5 detik, skor +25", HONEY, (186, 140, 62)
+    TTL, SOUND = 8, "speed"
+
+    def apply_effect(self, snake):
+        snake.speed_up()
+        return 25
+
+    def draw_at(self, surf, center):
+        super().draw_at(surf, center)
+        x, y = center
+        pygame.draw.lines(surf, WHITE, False, [(x + 2, y - 6), (x - 2, y), (x + 2, y), (x - 2, y + 6)], 2)
+
+
+class PoisonFood(Food):
+    NAME, DESC, COLOR, OUTLINE = "Racun", "Racun: ekor -2, skor -15", LAVENDER, (124, 102, 152)
+    TTL, SOUND = 10, "poison"
+
+    def apply_effect(self, snake):
+        snake.shrink(2)
+        return -15
+
+    def draw_at(self, surf, center):
+        super().draw_at(surf, center)
+        x, y = center
+        for d in (-3, 3):
+            pygame.draw.line(surf, WHITE, (x - 3, y - d), (x + 3, y + d), 2)
+
+
+FOODS = (NormalFood, SpeedFood, PoisonFood)
 
 # ===== 5. EFEK VISUAL (INHERITANCE) =====
 class Effect(ABC):
